@@ -245,6 +245,7 @@ confint(m7)
 # visualisation
 
 ```{r}
+install.packages("viridis")
 library(viridis)
 
 graph_m7 <- ggplot(data_F, aes(x = annual_density, y = clutchsize)) +
