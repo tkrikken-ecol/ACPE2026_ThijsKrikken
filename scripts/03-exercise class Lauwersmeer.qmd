@@ -79,6 +79,12 @@ ggplot(data_F, aes(x=annual_density, y=clutchsize)) +
 # check residuals
 plot(m1)
 hist(residuals(m1))
+
+install.packages("DHARMa")
+library(DHARMa)
+testDispersion(m1)
+testZeroInflation(m1)
+testUniformity(m1)
 ```
 
 # step 2. linear regression - density as factor
@@ -120,6 +126,8 @@ ggplot(data_means, aes(x=annual_density, y=CS_avg)) +
 
 # step 4 mixed models
 ```{r}
+install.packages("glmmTMB")
+library(glmmTMB)
 
 m4 <- glmmTMB::glmmTMB(
   clutchsize ~ +(1|individual_id), # individual_id is fitted as a random effect to account for repeated measurements within females
