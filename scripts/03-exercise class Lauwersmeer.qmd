@@ -130,7 +130,7 @@ install.packages("glmmTMB")
 library(glmmTMB)
 
 m4 <- glmmTMB::glmmTMB(
-  clutchsize ~ +(1|individual_id), # individual_id is fitted as a random effect to account for repeated measurements within females
+  clutchsize ~ +(1|individual_id)+(1|plot_id), # individual_id is fitted as a random effect to account for repeated measurements within females
   family = gaussian(link = "identity"),
   data = data_F
 )
