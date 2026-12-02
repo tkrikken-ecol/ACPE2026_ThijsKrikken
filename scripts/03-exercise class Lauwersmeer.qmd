@@ -263,7 +263,7 @@ graph_m7 <- ggplot(data_F, aes(x = annual_density, y = clutchsize)) +
 
 graph_m7
 
-  ```
+```
 
 # visualising the within and between individual effect, by using the predictions of the model (m7)
 In this graph both the population effect is shown (which can be considered as the between individual effect), and also the within individual effect as a separate line.

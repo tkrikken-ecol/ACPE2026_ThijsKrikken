@@ -29,41 +29,136 @@ data<-read_gsdb("https://docs.google.com/spreadsheets/d/13Ol1Q9yaT4JMfscpIljjFuE
 
 # This is needed for comments
 
-
-
 str(data)
-data$fact_biometry
+data$fact_pfadult_id_year
 ```
 
+# Select relevant data
+```{r}
+#rename dim_individuals to 
+data$dim_individuals <- data$dim_individuals |>
+      rename(individual_id = Individual) |>
+  rename(sex = Sex) |>
+  dplyr::mutate(individual_id = as.character(individual_id))
+
+
+
+# Create data_both
+data_both <- data$fact_pfadult_id_year |>
+  dplyr::left_join(data$dim_individuals, by = "individual_id") |>
+  dplyr::left_join(data$dim_years, by = "year")
+
+#Make a model
+m4 <- glmmTMB::glmmTMB(mass ~ sex.x + (1|individual_id), data = data_both)
+
+```
+
+# Calculate the repeatability for a trait
+```{r}
+
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m4)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m4)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m4)^2
+
+# Calculate repeatability
+R_m_bird <- var_individual / (var_individual + var_residual)
+R_m_bird
+
+#Adjusted repeatability
+m5 <- glmmTMB::glmmTMB(mass ~ sex.x + (1|individual_id) + (1|year), data = data_both)
+var_components_adj <- as.data.frame(glmmTMB::VarCorr(m5)$cond)
+var_individual_adj <- as.numeric(glmmTMB::VarCorr(m5)$cond$individual_id[1, 1])
+var_residual_adj <- sigma(m5)^2
+R_m_bird_adj <- var_individual_adj / (var_individual_adj + var_residual_adj)
+R_m_bird_adj
+
+
+```
 
 # Calculate the heritability for a trait. Here arrival date is done as the example.
 Connect data from the pedigree with that of the adult trait data, in the following steps
 
 ```{r}
-## make a data frame of average arrival date per individual over all years that this individual was breeding
-## include sex of the individual in that dataframe. Call it id_arrival
+## make a data frame of average body mass per individual over all years that this individual was breeding
 
+id_mass <- dplyr::group_by(data_both, individual_id, sex.x)
 
+id_mass <- dplyr::summarise(id_mass, avg_mass = mean(mass, na.rm = TRUE), .groups = "drop")
 
-## Make a dataframe in which you connect the average arrival date of
-## fathers and all their male offspring, by connecting this to the pedigree
-## use id_arrival as data file for arrival dates of individuals (both father and son)
+id_mass <- dplyr::rename(id_mass, sex = sex.x)
+
+head(id_mass)
+names(id_mass)
+## Make a dataframe in which you connect the average body mass of
+## parents and offspring by connecting this to the pedigree
+
+## use id_mass as data file for body mass of individuals
 ## that the dataframe data$fact_pf_pedigree as starting point
 ## since in the pedrigree there are several individual_id's (child, father, mother), you should join with "left_join(id_arrival, join_by(child_id==individual_id))"
+pedigree_mass <- data$fact_pf_pedigree
 
+pedigree_mass$child_id <- as.character(pedigree_mass$child_id)
+pedigree_mass$dad_id <- as.character(pedigree_mass$dad_id)
+pedigree_mass$mum_id <- as.character(pedigree_mass$mum_id)
 
+# Offspring
+pedigree_mass <- dplyr::left_join(pedigree_mass, id_mass, by = c("child_id" = "individual_id"))
+pedigree_mass <- dplyr::rename(pedigree_mass, child_mass = avg_mass, child_sex = sex)
+
+# Father
+pedigree_mass <- dplyr::left_join(pedigree_mass, id_mass, by = c("dad_id" = "individual_id"))
+pedigree_mass <- dplyr::rename(pedigree_mass, dad_mass = avg_mass, dad_sex = sex)
+
+# Mother
+pedigree_mass <- dplyr::left_join(pedigree_mass, id_mass, by = c("mum_id" = "individual_id"))
+pedigree_mass <- dplyr::rename(pedigree_mass, mum_mass = avg_mass, mum_sex = sex)
  
 ## The heritability can be calculated as the slope of the regression
 # of child phenotype to parent phenotype.
 # In case we use a single parent, the have to double the slope to come
 # to a value of heritability 
 
+head(pedigree_mass)
+summary(pedigree_mass)
+
+pedigree_mass$midparent_mass <- (pedigree_mass$dad_mass + pedigree_mass$mum_mass) / 2
 
 
+m_heritability <- lm(
+  child_mass ~ midparent_mass,
+  data = pedigree_mass
+)
 
+summary(m_heritability)
+confint(m_heritability)
 
+h2_mass <- coef(m_heritability)["midparent_mass"]
+h2_mass
 
-````
+ggplot(pedigree_mass, aes(x = midparent_mass, y = child_mass)) +
+  geom_point(shape = 1) +
+  geom_smooth(method = lm, se = FALSE) +
+  labs(
+    x = "Mid-parent body mass",
+    y = "Offspring body mass",
+    title = "Parent-offspring regression of body mass"
+  ) +
+  theme_classic()
+
+m_check <- lm(
+  child_mass ~ midparent_mass,
+  data = pedigree_mass
+)
+
+coef(m_check)
+```
 
 One potential problem with this heritability is that it is artificially high, because parents and offspring share more the same environment, than unrelated individuals
 This is e.g. the case because arrival date has been changing over the years, and hence fathers that bred in the early days, also had offspring from these early years
@@ -84,18 +179,63 @@ To arrive at the selection differential for the whole period, you average all th
 ```{r}
 
 ## make the dataframe: seldif with the right variables. These are annual values. Select also for the right sex.
+seldif <- data$fact_pfadult_id_year |>
+  dplyr::filter(!is.na(mass), !is.na(recruits)) |>
+  dplyr::group_by(year, sex) |>
+  dplyr::summarise(
+    mean_trait = mean(mass, na.rm = TRUE),
+    sd_trait = sd(mass, na.rm = TRUE),
+    sum_trait_fitness = sum(mass * recruits, na.rm = TRUE),
+    sum_fitness = sum(recruits, na.rm = TRUE),
+    .groups = "drop"
+  ) 
 ## Note that not all years have a fitness estimate (2025 and 2026 not yet)
 
 
 
 ## Calculate and add the weighted mean and selection differential to the dataframe seldif
-
+seldif <- seldif |>
+  dplyr::mutate(
+    weighted_mean_trait = sum_trait_fitness / sum_fitness
+  ) |>
+  dplyr::mutate(
+    seldifferential = (weighted_mean_trait - mean_trait) / sd_trait
+  )
 
 
 ## Calculate the overall selection differential over all years by averaging the annual means
+S_recruits <- mean(
+  seldif$seldifferential[is.finite(seldif$seldifferential)]
+)
 
-mean(seldif$seldifferential, na.rm=TRUE)
+S_recruits
 
 
+```
 
-````
+# Now for survival
+
+````{r}
+seldif_survival <- data$fact_pfadult_id_year |>
+  dplyr::filter(!is.na(mass), !is.na(survival)) |>
+  dplyr::group_by(year, sex) |>
+  dplyr::summarise(
+    mean_trait = mean(mass, na.rm = TRUE),
+    sd_trait = sd(mass, na.rm = TRUE),
+    sum_trait_fitness = sum(mass * survival, na.rm = TRUE),
+    sum_fitness = sum(survival, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  dplyr::mutate(
+    weighted_mean_trait = sum_trait_fitness / sum_fitness,
+    seldifferential = (weighted_mean_trait - mean_trait) / sd_trait
+  )
+
+S_survival <- mean(
+  seldif_survival$seldifferential[
+    is.finite(seldif_survival$seldifferential)
+  ]
+)
+
+S_survival
+```
