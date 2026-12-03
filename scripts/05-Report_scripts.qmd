@@ -1,0 +1,263 @@
+---
+title: "-Report_scripts"
+subtitle: "Friesland Buzzard data"
+author: "Thijs Krikken"
+date: "2026-12-3"
+editor_options:
+  chunk_output_type: console
+execute:
+  output: false
+  warning: false
+  message: false
+---
+
+# First read the setup file for functions as reading your google sheet database. 
+
+```{r}
+# include the setup file 
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+This reads the flycatcher data from Drenthe from Google sheets
+
+```{r}
+gsheets_auth()  # you can put: email="c.both@rug.nl"
+
+
+buzzard<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0")
+
+factbuzz <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "fact_reproduction")
+# This is needed for comments
+
+str(buzzard)
+```
+
+# Random intercept model
+
+```{r}
+#Clean up data, only keep data with min_age, fledged and individual_id
+factbuzz <- as.data.frame(factbuzz)
+factbuzz <- rename(factbuzz, c("min_age" = "fact_reproduction.min_age", "fledged" = "fact_reproduction.fledged", "individual_id" = "fact_reproduction.individual_id"))
+factbuzz <- factbuzz |>
+  dplyr::filter(!is.na(min_age)) |>
+  dplyr::filter(!is.na(fledged)) |>
+  dplyr::filter(!is.na(individual_id))
+
+#Make a model
+m1 <- glmmTMB::glmmTMB(fledged ~ +(1|individual_id), data = factbuzz)
+summary(m1)
+#Visualize
+ggplot(factbuzz, aes(x=min_age, y=fledged)) +
+  geom_point(shape=1) +    # Use hollow circles
+  geom_smooth(method=lm,   # Add linear regression line
+              se=FALSE)+
+  theme_classic(base_size = 15)
+
+#Calculate the repeatability
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m1)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m1)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m1)^2
+
+# Calculate repeatability
+R_buzzard <- var_individual / (var_individual + var_residual)
+R_buzzard
+```
+
+# Now adjusted repeatability, by adding year as a random effect
+```{r}
+#Make a model with year as a random effect
+m2 <- glmmTMB::glmmTMB(fledged ~ (1|individual_id) + (1|fact_reproduction.year), data = factbuzz)
+summary(m2)
+# Extract variance components
+var_components2 <- as.data.frame(glmmTMB::VarCorr(m2)$cond)
+print(var_components2)
+names(var_components2)
+
+# Random effect variance
+var_individual2 <- as.numeric(glmmTMB::VarCorr(m2)$cond$individual_id[1, 1])
+var_year2 <- as.numeric(glmmTMB::VarCorr(m2)$cond$fact_reproduction.year[1, 1])
+
+# Residual variance
+var_residual2 <- sigma(m2)^2
+
+# Calculate adjusted repeatability
+R_buzzard2 <- var_individual2 / (var_individual2 + var_year2 + var_residual2)
+R_buzzard2
+```
+
+# Now include min_age as a fixed effect in the model
+```{r}
+m3 <- glmmTMB::glmmTMB(fledged ~ min_age + (1|individual_id) + (1|fact_reproduction.year), data = factbuzz)
+summary(m3)
+confint(m3)
+```
+
+# Within subject centering
+```{r}
+# Center min_age per individual
+factbuzz <- factbuzz |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avgAge = mean(min_age, na.rm = TRUE),
+    min_age_cen = min_age - avgAge
+  ) |>
+  dplyr::ungroup()
+
+# Model with min_age_cen (within-individual effect) and avgAge (between-individual effect)
+
+m7 <- glmmTMB::glmmTMB(
+  fledged ~ min_age_cen + avgAge +
+    (1 | individual_id),
+  family = gaussian(link = "identity"),
+  data = factbuzz
+)
+
+summary(m7)
+confint(m7)
+```
+
+# visualising the within and between individual effect, by using the predictions of the model (m7)
+In this graph both the population effect is shown (which can be considered as the between individual effect), and also the within individual effect as a separate line.
+
+```{r}
+library(data.table)
+library(ggeffects)
+library(ggsci)
+library(ggplot2)
+
+# Calculate average number of fledglings per age
+data_age <- factbuzz |>
+  dplyr::group_by(min_age) |>
+  dplyr::summarise(
+    avg_age = mean(min_age, na.rm = TRUE),
+    avg_fledged = mean(fledged, na.rm = TRUE),
+    fledged_sd = sd(fledged, na.rm = TRUE),
+    n_obs = sum(!is.na(fledged)),
+    fledged_se = fledged_sd / sqrt(n_obs),
+    .groups = "drop"
+  )
+
+
+## Calculate the predicted values for the within
+## and between-individual effects
+
+pred_between <- as.data.table(
+  ggpredict(m7, terms = "avgAge [all]",
+            condition = c(min_age_cen = 0))
+)
+
+setnames(pred_between, "x", "age_between")
+
+
+# Reference age for the within-individual effect
+age_midrange <- mean(range(factbuzz$avgAge, na.rm = TRUE))
+
+pred_within <- as.data.table(
+  ggpredict(m7, terms = "min_age_cen [all]",
+            condition = c(avgAge = age_midrange))
+)
+
+setnames(pred_within, "x", "age_within")
+
+
+## Scale the within-individual effect to the absolute age axis
+
+pred_within$age_within2 <- 
+  pred_within$age_within + age_midrange
+
+
+## Set line widths
+
+linewidth_between <- 0.9
+linewidth_within <- 1.4
+
+
+## Set theme
+
+theme_mix <- theme(
+  axis.line = element_line(colour = "black"),
+  panel.grid.major = element_blank(),
+  panel.grid.minor = element_blank(),
+  panel.background = element_rect(
+    colour = "transparent", fill = NA
+  ),
+  panel.border = element_rect(
+    fill = NA, colour = "black"
+  ),
+  axis.text = element_text(size = 13),
+  axis.title = element_text(size = 14),
+  legend.position = "bottom"
+)
+
+
+## Make the plot
+
+FigureCentring <- ggplot() +
+
+  # Raw data: average number of fledglings per age
+  geom_point(
+    data = data_age,
+    aes(x = avg_age, y = avg_fledged),
+    alpha = 0.5,
+    colour = "dodgerblue4",
+    size = 5
+  ) +
+
+  # Prediction of between-individual effect
+  geom_ribbon(
+    data = pred_between,
+    aes(x = age_between, ymin = conf.low, ymax = conf.high),
+    fill = "dodgerblue4",
+    alpha = 0.15
+  ) +
+
+  geom_line(
+    data = pred_between,
+    aes(x = age_between, y = predicted,
+        linetype = "Between-individual effect"),
+    linewidth = linewidth_between,
+    colour = "dodgerblue4"
+  ) +
+
+  # Prediction of within-individual effect
+  geom_ribbon(
+    data = pred_within,
+    aes(x = age_within2, ymin = conf.low, ymax = conf.high),
+    fill = "dodgerblue3",
+    alpha = 0.15
+  ) +
+
+  geom_line(
+    data = pred_within,
+    aes(x = age_within2, y = predicted,
+        linetype = "Within-individual effect"),
+    linewidth = linewidth_within,
+    colour = "dodgerblue3"
+  ) +
+
+  # Labels and theme
+  labs(
+    x = "Age (years)",
+    y = "Average number of fledglings",
+    linetype = NULL
+  ) +
+
+  scale_linetype_manual(
+    values = c(
+      "Between-individual effect" = "dashed",
+      "Within-individual effect" = "solid"
+    )
+  ) +
+
+  theme_mix
+
+print(FigureCentring)
+```
