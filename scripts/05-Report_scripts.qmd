@@ -28,7 +28,8 @@ gsheets_auth()  # you can put: email="c.both@rug.nl"
 buzzard<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0")
 
 factbuzz <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "fact_reproduction")
-# This is needed for comments
+
+environment <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "dim_years")
 
 str(buzzard)
 ```
@@ -47,6 +48,12 @@ factbuzz <- factbuzz |>
 #Make a model
 m1 <- glmmTMB::glmmTMB(fledged ~ +(1|individual_id), data = factbuzz)
 summary(m1)
+confint(m1)
+
+#Check residuals
+plot(m1)
+hist(residuals(m1))
+
 #Visualize
 ggplot(factbuzz, aes(x=min_age, y=fledged)) +
   geom_point(shape=1) +    # Use hollow circles
@@ -54,7 +61,7 @@ ggplot(factbuzz, aes(x=min_age, y=fledged)) +
               se=FALSE)+
   theme_classic(base_size = 15)
 
-#Calculate the repeatability
+#Calculate the repeatability of individual id
 # Extract variance components
 var_components <- as.data.frame(glmmTMB::VarCorr(m1)$cond)
 print(var_components)
@@ -76,7 +83,13 @@ R_buzzard
 #Make a model with year as a random effect
 m2 <- glmmTMB::glmmTMB(fledged ~ (1|individual_id) + (1|fact_reproduction.year), data = factbuzz)
 summary(m2)
-# Extract variance components
+confint(m2)
+
+#Check residuals
+plot(m2)
+hist(residuals(m2))
+
+# Extract variance components for individual id and year
 var_components2 <- as.data.frame(glmmTMB::VarCorr(m2)$cond)
 print(var_components2)
 names(var_components2)
@@ -88,9 +101,13 @@ var_year2 <- as.numeric(glmmTMB::VarCorr(m2)$cond$fact_reproduction.year[1, 1])
 # Residual variance
 var_residual2 <- sigma(m2)^2
 
-# Calculate adjusted repeatability
+# Calculate adjusted repeatability for indivual id
 R_buzzard2 <- var_individual2 / (var_individual2 + var_year2 + var_residual2)
 R_buzzard2
+
+# Repeatability of year
+R_year2 <- var_year2 / (var_individual2 + var_year2 + var_residual2)
+R_year2
 ```
 
 # Now include min_age as a fixed effect in the model
@@ -98,6 +115,39 @@ R_buzzard2
 m3 <- glmmTMB::glmmTMB(fledged ~ min_age + (1|individual_id) + (1|fact_reproduction.year), data = factbuzz)
 summary(m3)
 confint(m3)
+
+#Check residuals
+plot(m3)
+hist(residuals(m3))
+
+#Calculate the repeatability of individual id and year with min_age as a fixed effect
+# Individual variance
+var_individual3 <- as.numeric(
+  glmmTMB::VarCorr(m3)$cond$individual_id[1, 1]
+)
+
+# Year variance
+var_year3 <- as.numeric(
+  glmmTMB::VarCorr(m3)$cond$fact_reproduction.year[1, 1]
+)
+
+# Residual variance
+var_residual3 <- sigma(m3)^2
+
+# Individual repeatability
+R_buzzard3 <- var_individual3 /
+  (var_individual3 + var_year3 + var_residual3)
+
+# Year repeatability
+R_year3 <- var_year3 /
+  (var_individual3 + var_year3 + var_residual3)
+
+# Print results
+var_individual3
+var_year3
+var_residual3
+R_buzzard3
+R_year3
 ```
 
 # Within subject centering
@@ -113,15 +163,35 @@ factbuzz <- factbuzz |>
 
 # Model with min_age_cen (within-individual effect) and avgAge (between-individual effect)
 
-m7 <- glmmTMB::glmmTMB(
+m4 <- glmmTMB::glmmTMB(
   fledged ~ min_age_cen + avgAge +
     (1 | individual_id),
   family = gaussian(link = "identity"),
   data = factbuzz
 )
+summary(m4)
+confint(m4)
 
-summary(m7)
-confint(m7)
+#Check residuals
+plot(m4)
+hist(residuals(m4))
+
+# Individual variance
+var_individual4 <- as.numeric(
+  glmmTMB::VarCorr(m4)$cond$individual_id[1, 1]
+)
+
+# Residual variance
+var_residual4 <- sigma(m4)^2
+
+# Individual repeatability
+R_buzzard4 <- var_individual4 /
+  (var_individual4 + var_residual4)
+
+# Print results
+var_individual4
+var_residual4
+R_buzzard4
 ```
 
 # visualising the within and between individual effect, by using the predictions of the model (m7)
@@ -150,7 +220,7 @@ data_age <- factbuzz |>
 ## and between-individual effects
 
 pred_between <- as.data.table(
-  ggpredict(m7, terms = "avgAge [all]",
+  ggpredict(m4, terms = "avgAge [all]",
             condition = c(min_age_cen = 0))
 )
 
@@ -260,4 +330,213 @@ FigureCentring <- ggplot() +
   theme_mix
 
 print(FigureCentring)
+```
+
+# Make a table
+```{r}
+#Compile all variables in a table
+library(lme4)
+#Fixed effects
+confint(m1, parm = "beta_")
+confint(m2, parm = "beta_")
+confint(m3, parm = "beta_")
+confint(m4, parm = "beta_")
+
+# Function to extract and format fixed effects
+format_effect <- function(model, term) {
+  ci <- confint(model, parm = "beta_")
+
+  if (!term %in% rownames(ci)) return("")
+
+  sprintf(
+    "%.3f (%.3f, %.3f)",
+    fixef(model)$cond[term],
+    ci[term, 1],
+    ci[term, 2]
+  )
+}
+
+# Create table
+results_fixed <- data.frame(
+  Parameter = c(
+    "Intercept",
+    "Population effect",
+    "Within subject effect",
+    "Between subject effect"
+  ),
+
+  m1 = c(
+    format_effect(m1, "(Intercept)"),
+    "", "", ""
+  ),
+
+  m2 = c(
+    format_effect(m2, "(Intercept)"),
+    "", "", ""
+  ),
+
+  m3 = c(
+    format_effect(m3, "(Intercept)"),
+    format_effect(m3, "min_age"),
+    "", ""
+  ),
+
+  m4 = c(
+    format_effect(m4, "(Intercept)"),
+    "",
+    format_effect(m4, "min_age_cen"),
+    format_effect(m4, "avgAge")
+  )
+)
+
+knitr::kable(results_fixed)
+#Random effects
+# Random-effect standard deviations and 95% CI
+CI_random_m1 <- confint(m1, parm = "theta_", method = "wald")
+CI_random_m2 <- confint(m2, parm = "theta_", method = "wald")
+CI_random_m3 <- confint(m3, parm = "theta_", method = "wald")
+CI_random_m4 <- confint(m4, parm = "theta_", method = "wald")
+
+CI_random_m1
+CI_random_m2
+CI_random_m3
+CI_random_m4
+
+results_random <- data.frame(
+  Parameter = c(
+    "Variance individual",
+    "Variance year",
+    "Variance residual",
+    "Repeatability individual",
+    "Repeatability year"
+  ),
+
+  m1 = c(
+    var_individual,
+    NA,
+    var_residual,
+    R_buzzard,
+    NA
+  ),
+
+  m2 = c(
+    var_individual2,
+    var_year2,
+    var_residual2,
+    R_buzzard2,
+    R_year2
+  ),
+
+  m3 = c(
+    var_individual3,
+    var_year3,
+    var_residual3,
+    R_buzzard3,
+    R_year3
+  ),
+
+  m4 = c(
+    var_individual4,
+    NA,
+    var_residual4,
+    R_buzzard4,
+    NA
+  )
+)
+
+knitr::kable(results_random, digits = 3)
+```
+
+# Adding march vole abundance to the model
+```{r}
+environment <- as.data.frame(environment)
+names(environment)
+environment <- environment |>
+  dplyr::rename(
+    year = dim_years.year,
+    vole_march = dim_years.vole_march
+  )
+
+factbuzz_env <- factbuzz |>
+  dplyr::left_join(
+    environment |> dplyr::select(year, vole_march),
+    by = c("fact_reproduction.year" = "year")
+  ) |>
+  dplyr::filter(!is.na(vole_march))
+
+#Clean and center
+factbuzz_env <- factbuzz_env |>
+  dplyr::filter(!is.na(vole_march)) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avgVole = mean(vole_march),
+    vole_cen = vole_march - avgVole,
+    avgAge = mean(min_age),
+    min_age_cen = min_age - avgAge
+  ) |>
+  dplyr::ungroup()
+
+#Just ID
+m5 <- glmmTMB::glmmTMB(
+  fledged ~ (1 | individual_id),
+  data = factbuzz_env
+)
+summary(m5)
+confint(m5)
+
+#Check residuals
+plot(m5)
+hist(residuals(m5))
+
+
+#ID + year
+m6 <- glmmTMB::glmmTMB(
+  fledged ~ (1 | individual_id) + (1 | fact_reproduction.year),
+  data = factbuzz_env
+)
+summary(m6)
+confint(m6)
+
+#Check residuals
+plot(m6)
+hist(residuals(m6))
+
+#Include vole abundance as a fixed effect
+m7 <- glmmTMB::glmmTMB(
+  fledged ~ vole_march +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_env
+)
+summary(m7)
+confint(m7)
+
+#Check residuals
+plot(m7)
+hist(residuals(m7))
+
+#Within subject centering of vole abundance
+m8 <- glmmTMB::glmmTMB(
+  fledged ~ vole_cen + avgVole +
+    (1 | individual_id),
+  data = factbuzz_env
+)
+summary(m8)
+confint(m8)
+
+#Check residuals
+plot(m8)
+hist(residuals(m8))
+
+#year as a random effect, as vole abundance is a year-level variable
+m9 <- glmmTMB::glmmTMB(
+  fledged ~ vole_cen + avgVole +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_env
+)
+
+summary(m9)
+confint(m9)
+
 ```
