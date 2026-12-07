@@ -1,0 +1,393 @@
+---
+title: "-Report_scripts"
+subtitle: "Friesland Buzzard data"
+author: "Thijs Krikken"
+date: "2026-12-3"
+editor_options:
+  chunk_output_type: console
+execute:
+  output: false
+  warning: false
+  message: false
+---
+
+# First read the setup file for functions as reading your google sheet database. 
+
+```{r}
+# include the setup file 
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+This reads the flycatcher data from Drenthe from Google sheets
+
+```{r}
+gsheets_auth()  # you can put: email="c.both@rug.nl"
+
+
+buzzard<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0")
+
+factbuzz <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "fact_reproduction")
+
+environment <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "dim_years")
+
+str(buzzard)
+```
+
+# Loading in previous variables
+```{r}
+load(here::here("data", "buzzard_models.RData"))
+```
+
+# Adding march vole abundance to the model
+```{r}
+environment <- as.data.frame(environment)
+names(environment)
+environment <- environment |>
+  dplyr::rename(
+    year = dim_years.year,
+    vole_march = dim_years.vole_march
+  )
+
+factbuzz_env <- factbuzz |>
+  dplyr::left_join(
+    environment |> dplyr::select(year, vole_march),
+    by = c("fact_reproduction.year" = "year")
+  ) |>
+  dplyr::filter(!is.na(vole_march))
+
+#Clean and center
+factbuzz_env <- factbuzz_env |>
+  dplyr::filter(!is.na(vole_march)) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avgVole = mean(vole_march),
+    vole_cen = vole_march - avgVole,
+    avgAge = mean(min_age),
+    min_age_cen = min_age - avgAge
+  ) |>
+  dplyr::ungroup()
+
+#Just ID
+m5 <- glmmTMB::glmmTMB(
+  fledged ~ (1 | individual_id),
+  data = factbuzz_env
+)
+summary(m5)
+confint(m5)
+
+#Check residuals
+plot(m5)
+hist(residuals(m5))
+
+
+#ID + year
+m6 <- glmmTMB::glmmTMB(
+  fledged ~ (1 | individual_id) + (1 | fact_reproduction.year),
+  data = factbuzz_env
+)
+summary(m6)
+confint(m6)
+
+#Check residuals
+plot(m6)
+hist(residuals(m6))
+
+#Include vole abundance as a fixed effect
+m7 <- glmmTMB::glmmTMB(
+  fledged ~ vole_march +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_env
+)
+summary(m7)
+confint(m7)
+
+#Check residuals
+plot(m7)
+hist(residuals(m7))
+
+#Within subject centering of vole abundance
+m8 <- glmmTMB::glmmTMB(
+  fledged ~ vole_cen + avgVole +
+    (1 | individual_id),
+  data = factbuzz_env
+)
+summary(m8)
+confint(m8)
+
+#Check residuals
+plot(m8)
+hist(residuals(m8))
+
+#year as a random effect, as vole abundance is a year-level variable
+m9 <- glmmTMB::glmmTMB(
+  fledged ~ vole_cen + avgVole +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_env
+)
+
+summary(m9)
+confint(m9)
+
+```
+
+# Plot the results
+```{r}
+library(data.table)
+library(ggeffects)
+library(ggsci)
+library(ggplot2)
+
+# Calculate average number of fledglings per year
+data_vole <- factbuzz_env |>
+  dplyr::group_by(fact_reproduction.year, vole_march) |>
+  dplyr::summarise(
+    avg_vole = mean(vole_march, na.rm = TRUE),
+    avg_fledged = mean(fledged, na.rm = TRUE),
+    fledged_sd = sd(fledged, na.rm = TRUE),
+    n_obs = sum(!is.na(fledged)),
+    fledged_se = fledged_sd / sqrt(n_obs),
+    .groups = "drop"
+  )
+
+
+## Calculate the predicted values for the within
+## and between-individual effects
+
+pred_vole_between <- as.data.table(
+  ggpredict(m9, terms = "avgVole [all]",
+            condition = c(vole_cen = 0))
+)
+
+setnames(pred_vole_between, "x", "vole_between")
+
+
+# Reference vole abundance for the within-individual effect
+vole_midrange <- mean(range(factbuzz_env$avgVole, na.rm = TRUE))
+
+pred_vole_within <- as.data.table(
+  ggpredict(m9, terms = "vole_cen [all]",
+            condition = c(avgVole = vole_midrange))
+)
+
+setnames(pred_vole_within, "x", "vole_within")
+
+
+## Scale the within-individual effect to the absolute
+## vole abundance axis
+
+pred_vole_within$vole_within2 <-
+  pred_vole_within$vole_within + vole_midrange
+
+
+## Restrict predictions to the observed vole abundance range
+
+pred_vole_within <- pred_vole_within[
+  vole_within2 >= min(factbuzz_env$vole_march) &
+  vole_within2 <= max(factbuzz_env$vole_march)
+]
+
+
+## Set line widths
+
+linewidth_between <- 0.9
+linewidth_within <- 1.4
+
+
+## Set theme
+
+theme_mix <- theme(
+  axis.line = element_line(colour = "black"),
+  panel.grid.major = element_blank(),
+  panel.grid.minor = element_blank(),
+  panel.background = element_rect(
+    colour = "transparent", fill = NA
+  ),
+  panel.border = element_rect(
+    fill = NA, colour = "black"
+  ),
+  axis.text = element_text(size = 13),
+  axis.title = element_text(size = 14),
+  legend.position = "bottom"
+)
+
+
+## Make the plot
+
+FigureVoleCentring <- ggplot() +
+
+  # Raw data: average number of fledglings per year
+  geom_point(
+    data = data_vole,
+    aes(x = avg_vole, y = avg_fledged),
+    alpha = 0.5,
+    colour = "dodgerblue4",
+    size = 5
+  ) +
+
+  # Prediction of between-individual effect
+  geom_ribbon(
+    data = pred_vole_between,
+    aes(x = vole_between, ymin = conf.low, ymax = conf.high),
+    fill = "dodgerblue4",
+    alpha = 0.15
+  ) +
+
+  geom_line(
+    data = pred_vole_between,
+    aes(x = vole_between, y = predicted,
+        linetype = "Between-individual effect"),
+    linewidth = linewidth_between,
+    colour = "dodgerblue4"
+  ) +
+
+  # Prediction of within-individual effect
+  geom_ribbon(
+    data = pred_vole_within,
+    aes(x = vole_within2, ymin = conf.low, ymax = conf.high),
+    fill = "dodgerblue3",
+    alpha = 0.15
+  ) +
+
+  geom_line(
+    data = pred_vole_within,
+    aes(x = vole_within2, y = predicted,
+        linetype = "Within-individual effect"),
+    linewidth = linewidth_within,
+    colour = "dodgerblue3"
+  ) +
+
+  # Labels and theme
+  labs(
+    x = "March vole abundance index",
+    y = "Average number of fledglings",
+    linetype = NULL
+  ) +
+
+  scale_linetype_manual(
+    values = c(
+      "Between-individual effect" = "dashed",
+      "Within-individual effect" = "solid"
+    )
+  ) +
+
+  theme_mix
+
+print(FigureVoleCentring)
+```
+
+# Now for august vole abundance, which is a within-year variable, so we do not need to include year as a random effect
+```{r}
+environment <- environment |>
+  dplyr::rename(
+    vole_august = dim_years.vole_august
+  )
+
+factbuzz_env <- factbuzz |>
+  dplyr::left_join(
+    environment |>
+      dplyr::select(year, vole_march, vole_august),
+    by = c("fact_reproduction.year" = "year")
+  )
+
+#test correlation with vole march
+vole_correlation <- factbuzz_env |>
+  dplyr::select(
+    fact_reproduction.year,
+    vole_march,
+    vole_august
+  ) |>
+  dplyr::distinct() |>
+  dplyr::filter(
+    !is.na(vole_march),
+    !is.na(vole_august)
+  )
+
+cor.test(
+  vole_correlation$vole_march,
+  vole_correlation$vole_august,
+  method = "pearson"
+)
+
+factbuzz_both <- factbuzz_env |>
+  dplyr::filter(
+    !is.na(vole_march),
+    !is.na(vole_august)
+  ) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avgVole = mean(vole_march),
+    vole_cen = vole_march - avgVole,
+    avgVoleAug = mean(vole_august),
+    vole_aug_cen = vole_august - avgVoleAug
+  ) |>
+  dplyr::ungroup()
+
+mAug1 <- glmmTMB::glmmTMB(
+  fledged ~ vole_august +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_both
+)
+
+summary(mAug1)
+
+mAug2 <- glmmTMB::glmmTMB(
+  fledged ~ vole_aug_cen + avgVoleAug +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_both
+)
+
+summary(mAug2)
+confint(mAug2)
+
+mBoth1 <- glmmTMB::glmmTMB(
+  fledged ~ vole_march + vole_august +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_both
+)
+
+summary(mBoth1)
+
+mBoth2 <- glmmTMB::glmmTMB(
+  fledged ~ vole_cen + avgVole +
+    vole_aug_cen + avgVoleAug +
+    (1 | individual_id) +
+    (1 | fact_reproduction.year),
+  data = factbuzz_both
+)
+
+summary(mBoth2)
+confint(mBoth2)
+
+mMarch1 <- update(m7, data = factbuzz_both)
+mMarch2 <- update(m9, data = factbuzz_both)
+mNull <- update(m6, data = factbuzz_both)
+
+# Population-level models
+AIC(mNull, mMarch1, mAug1, mBoth1)
+
+# Within- and between-individual models
+AIC(mNull, mMarch2, mAug2, mBoth2)
+
+anova(mAug1, mAug2)
+
+summary(vole_correlation$vole_march)
+summary(vole_correlation$vole_august)
+
+sd(vole_correlation$vole_march)
+sd(vole_correlation$vole_august)
+```
+
+# Save variables
+```{r}
+save(
+  mAug1, mAug2, mBoth1, mBoth2,
+  vole_correlation,
+  file = here::here("data", "buzzard_models.RData")
+)
+```

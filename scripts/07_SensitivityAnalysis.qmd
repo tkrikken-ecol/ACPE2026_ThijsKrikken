@@ -1,0 +1,170 @@
+---
+title: "-Report_scripts"
+subtitle: "Friesland Buzzard data"
+author: "Thijs Krikken"
+date: "2026-12-3"
+editor_options:
+  chunk_output_type: console
+execute:
+  output: false
+  warning: false
+  message: false
+---
+
+# First read the setup file for functions as reading your google sheet database. 
+
+```{r}
+# include the setup file 
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+This reads the flycatcher data from Drenthe from Google sheets
+
+```{r}
+gsheets_auth()  # you can put: email="c.both@rug.nl"
+
+
+buzzard<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0")
+
+factbuzz <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "fact_reproduction")
+
+environment <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "dim_years")
+
+str(buzzard)
+```
+
+# Loading in previous variables
+```{r}
+load(here::here("data", "buzzard_models.RData"))
+```
+
+
+# S1 - sensitivity analysis, by removing the year with the highest vole abundance
+```{r}
+# Exclude the highest August abundance
+factbuzz_sensitivity <- factbuzz_both |>
+  dplyr::filter(vole_august != max(vole_august)) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avgVoleAug = mean(vole_august),
+    vole_aug_cen = vole_august - avgVoleAug
+  ) |>
+  dplyr::ungroup()
+
+# Refit models
+mAug1_sens <- update(
+  mAug1, data = factbuzz_sensitivity
+)
+
+mAug2_sens <- update(
+  mAug2, data = factbuzz_sensitivity
+)
+
+summary(mAug1_sens)
+summary(mAug2_sens)
+
+library(dplyr)
+library(broom.mixed)
+
+years <- sort(unique(factbuzz_both$fact_reproduction.year))
+
+sensitivity_results <- lapply(years, function(yr) {
+
+  # Remove one year
+  dat <- factbuzz_both |>
+    filter(fact_reproduction.year != yr) |>
+    group_by(individual_id) |>
+    mutate(
+      avgVoleAug = mean(vole_august),
+      vole_aug_cen = vole_august - avgVoleAug
+    ) |>
+    ungroup()
+
+  # Refit model
+  model <- update(mAug2, data = dat)
+
+  # Extract fixed effects
+  broom.mixed::tidy(
+    model,
+    effects = "fixed",
+    conf.int = TRUE
+  ) |>
+    filter(term %in% c("vole_aug_cen", "avgVoleAug")) |>
+    mutate(excluded_year = yr)
+
+}) |>
+  bind_rows()
+
+print(sensitivity_results)
+
+ggplot(
+  sensitivity_results,
+  aes(
+    x = factor(excluded_year),
+    y = estimate,
+    colour = term
+  )
+) +
+
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed"
+  ) +
+
+  geom_pointrange(
+    aes(ymin = conf.low, ymax = conf.high),
+    position = position_dodge(width = 0.5)
+  ) +
+
+  scale_colour_manual(
+    values = c(
+      "vole_aug_cen" = "dodgerblue3",
+      "avgVoleAug" = "dodgerblue4"
+    ),
+    labels = c(
+      "vole_aug_cen" = "Within-individual",
+      "avgVoleAug" = "Between-individual"
+    )
+  ) +
+
+  labs(
+    x = "Excluded year",
+    y = "Estimated effect of August vole abundance",
+    colour = NULL
+  ) +
+
+  theme_classic() +
+
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "bottom"
+  )
+
+
+factbuzz_both |>
+  dplyr::group_by(fact_reproduction.year) |>
+  dplyr::summarise(
+    vole_march = first(vole_march),
+    vole_august = first(vole_august),
+    mean_fledged = mean(fledged),
+    sd_fledged = sd(fledged),
+    n_obs = n(),
+    .groups = "drop"
+  ) |>
+  dplyr::arrange(dplyr::desc(vole_august))
+
+factbuzz_both |>
+  dplyr::group_by(fact_reproduction.year) |>
+  dplyr::summarise(
+    n_obs = n(),
+    n_individuals = dplyr::n_distinct(individual_id),
+    mean_age = mean(min_age),
+    mean_fledged = mean(fledged),
+    failed_breeding = mean(fledged == 0) * 100,
+    .groups = "drop"
+  ) |>
+  dplyr::arrange(n_obs)
+
+#March and august vole abundances are weakly correlated, most differences in their relationships to fledging success are likely due to outliers in 2002 and 2014. Further analysis should be done to determine whether these outliers are biologically meaningful or if they are due to data collection errors.
+```
