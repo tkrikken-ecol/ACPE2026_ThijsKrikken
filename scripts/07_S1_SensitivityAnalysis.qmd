@@ -1,0 +1,292 @@
+---
+title: "-Report_scripts"
+subtitle: "Friesland Buzzard data"
+author: "Thijs Krikken"
+date: "2026-12-3"
+editor_options:
+  chunk_output_type: console
+execute:
+  output: false
+  warning: false
+  message: false
+---
+
+# First read the setup file for functions as reading your google sheet database. 
+
+```{r}
+# include the setup file 
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+This reads the flycatcher data from Drenthe from Google sheets
+
+```{r}
+gsheets_auth()  # you can put: email="c.both@rug.nl"
+
+
+buzzard<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0")
+
+factbuzz <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "fact_reproduction")
+
+environment <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "dim_years")
+
+str(buzzard)
+```
+
+# Loading in previous variables
+```{r}
+load(here::here("data", "buzzard_models.RData"))
+load(here::here("data", "buzzard_environment.RData"))
+```
+
+
+# S1 - sensitivity analysis, by removing the year with the highest vole abundance
+```{r}
+# Exclude the highest August abundance
+factbuzz_sensitivity <- factbuzz_both |>
+  dplyr::filter(vole_august != max(vole_august)) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avgVoleAug = mean(vole_august),
+    vole_aug_cen = vole_august - avgVoleAug
+  ) |>
+  dplyr::ungroup()
+
+# Refit models
+mAug1_sens <- update(
+  mAug1, data = factbuzz_sensitivity
+)
+
+mAug2_sens <- update(
+  mAug2, data = factbuzz_sensitivity
+)
+
+summary(mAug1_sens)
+summary(mAug2_sens)
+
+library(dplyr)
+library(broom.mixed)
+
+years <- sort(unique(factbuzz_both$fact_reproduction.year))
+
+sensitivity_results <- lapply(years, function(yr) {
+
+  # Remove one year
+  dat <- factbuzz_both |>
+    filter(fact_reproduction.year != yr) |>
+    group_by(individual_id) |>
+    mutate(
+      avgVoleAug = mean(vole_august),
+      vole_aug_cen = vole_august - avgVoleAug
+    ) |>
+    ungroup()
+
+  # Refit model
+  model <- update(mAug2, data = dat)
+
+  # Extract fixed effects
+  broom.mixed::tidy(
+    model,
+    effects = "fixed",
+    conf.int = TRUE
+  ) |>
+    filter(term %in% c("vole_aug_cen", "avgVoleAug")) |>
+    mutate(excluded_year = yr)
+
+}) |>
+  bind_rows()
+
+print(sensitivity_results)
+sensitivity_results |>
+  dplyr::filter(excluded_year == 2014)
+
+FigureSensitivity <- ggplot(
+  sensitivity_results,
+  aes(
+    x = factor(excluded_year),
+    y = estimate,
+    colour = term
+  )
+) +
+
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed"
+  ) +
+
+  geom_pointrange(
+    aes(ymin = conf.low, ymax = conf.high),
+    position = position_dodge(width = 0.5)
+  ) +
+
+  scale_colour_manual(
+    values = c(
+      "vole_aug_cen" = "dodgerblue3",
+      "avgVoleAug" = "dodgerblue4"
+    ),
+    labels = c(
+      "vole_aug_cen" = "Within-individual",
+      "avgVoleAug" = "Between-individual"
+    )
+  ) +
+
+  labs(
+    x = "Excluded year",
+    y = "Estimated effect of August vole abundance",
+    colour = NULL
+  ) +
+
+  theme_classic() +
+
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "bottom"
+  )
+
+FigureSensitivity
+
+factbuzz_both |>
+  dplyr::group_by(fact_reproduction.year) |>
+  dplyr::summarise(
+    vole_march = first(vole_march),
+    vole_august = first(vole_august),
+    mean_fledged = mean(fledged),
+    sd_fledged = sd(fledged),
+    n_obs = n(),
+    .groups = "drop"
+  ) |>
+  dplyr::arrange(dplyr::desc(vole_august))
+
+factbuzz_both |>
+  dplyr::group_by(fact_reproduction.year) |>
+  dplyr::summarise(
+    n_obs = n(),
+    n_individuals = dplyr::n_distinct(individual_id),
+    mean_age = mean(min_age),
+    mean_fledged = mean(fledged),
+    failed_breeding = mean(fledged == 0) * 100,
+    .groups = "drop"
+  ) |>
+  dplyr::arrange(n_obs)
+
+#March and august vole abundances are weakly correlated, most differences in their relationships to fledging success are likely due to outliers in 2002 and 2014. Further analysis should be done to determine whether these outliers are biologically meaningful or if they are due to data collection errors.
+```
+
+# Save the sensitivity analysis results
+```{r}
+dir.create(
+  here::here("data"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+save(
+  mAug1_sens, mAug2_sens,
+  sensitivity_results,
+  FigureSensitivity,
+  file = here::here("data", "buzzard_sensitivity.RData")
+)
+```
+
+# Plotting the exclusion of 2014
+```{r}
+library(ggplot2)
+library(dplyr)
+library(broom.mixed)
+
+effects_2014 <- bind_rows(
+
+  # Full model
+  tidy(mAug3, effects = "fixed", conf.int = TRUE) |>
+    filter(term %in% c("vole_aug_cen", "avgVoleAug")) |>
+    mutate(Model = "Including 2014"),
+
+  # Model excluding 2014
+  sensitivity_results |>
+    filter(
+      excluded_year == 2014,
+      term %in% c("vole_aug_cen", "avgVoleAug")
+    ) |>
+    mutate(Model = "Excluding 2014")
+
+) |>
+  mutate(
+    Effect = case_when(
+      term == "vole_aug_cen" ~ "Within-individual",
+      term == "avgVoleAug" ~ "Between-individual"
+    ),
+    Model = factor(
+      Model,
+      levels = c("Including 2014", "Excluding 2014")
+    ),
+    Effect = factor(
+      Effect,
+      levels = c("Between-individual", "Within-individual")
+    )
+  )
+
+# Plotting
+Figure2014Comparison <- ggplot(
+  effects_2014,
+  aes(x = estimate, y = Effect, colour = Effect)
+) +
+
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    colour = "grey40"
+  ) +
+
+  geom_errorbar(
+    aes(xmin = conf.low, xmax = conf.high),
+    orientation = "y",
+    width = 0.15,
+    linewidth = 0.9
+  ) +
+
+  geom_point(size = 3.5) +
+
+  facet_wrap(
+    ~ Model,
+    scales = "fixed",
+    ncol = 1
+  ) +
+
+  scale_colour_manual(
+    values = c(
+      "Within-individual" = "dodgerblue3",
+      "Between-individual" = "dodgerblue4"
+    )
+  ) +
+
+  scale_x_continuous(
+    limits = c(-0.005, 0.015),
+    breaks = seq(-0.005, 0.015, 0.005)
+  ) +
+
+  labs(
+    x = "Estimated effect of August vole abundance",
+    y = NULL,
+    colour = NULL
+  ) +
+
+  theme_mix +
+
+  theme(
+    legend.position = "none",
+    strip.background = element_blank(),
+    strip.text = element_text(size = 12),
+    axis.text.y = element_text(size = 11)
+  )
+
+print(Figure2014Comparison)
+
+ggsave(
+  Figure2014Comparison,
+  filename = here::here("figures", "Figure2014Comparison.png"),
+  width = 6,
+  height = 5,
+  dpi = 300
+)
+```

@@ -1,0 +1,132 @@
+---
+title: "-Report_scripts"
+subtitle: "Friesland Buzzard data"
+author: "Thijs Krikken"
+date: "2026-12-3"
+editor_options:
+  chunk_output_type: console
+execute:
+  output: false
+  warning: false
+  message: false
+---
+
+# First read the setup file for functions as reading your google sheet database. 
+
+```{r}
+# include the setup file 
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+This reads the flycatcher data from Drenthe from Google sheets
+
+```{r}
+gsheets_auth()  # you can put: email="c.both@rug.nl"
+
+
+buzzard<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0")
+
+factbuzz <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "fact_reproduction")
+
+environment <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "dim_years")
+
+str(buzzard)
+```
+
+# Loading in previous variables
+```{r}
+load(here::here("data", "buzzard_models.RData"))
+load(here::here("data", "buzzard_environment.RData"))
+```
+
+
+# S2 - sensitivity analysis, by removing egg counts below 1 which represent cases of unsuccesfull breeding attempts
+```{r}
+factbuzz |>
+  dplyr::count(fact_reproduction.eggs)
+
+factbuzz |>
+  filter(fact_reproduction.eggs == 0) |>
+  count(fledged)
+factbuzz |>
+  filter(fact_reproduction.eggs == 0) |>
+  summarise(
+    n = n(),
+    laying_date_known = sum(
+      !is.na(fact_reproduction.layingdate)
+    ),
+    mean_age = mean(min_age)
+  )
+
+factbuzz |>
+  filter(!is.na(fact_reproduction.eggs)) |>
+  mutate(
+    Breeding = if_else(
+      fact_reproduction.eggs > 0,
+      "Eggs laid",
+      "No eggs laid"
+    )
+  ) |>
+  group_by(Breeding) |>
+  summarise(
+    n = n(),
+    mean_age = mean(min_age),
+    sd_age = sd(min_age),
+    mean_fledged = mean(fledged),
+    .groups = "drop"
+  )
+
+factbuzz_eggs <- factbuzz |>
+  filter(fact_reproduction.eggs > 0) |>
+  group_by(individual_id) |>
+  mutate(
+    avgAge = mean(min_age),
+    min_age_cen = min_age - avgAge
+  ) |>
+  ungroup()
+
+m4_eggs <- update(m4, data = factbuzz_eggs)
+
+summary(m4_eggs)
+
+library(dplyr)
+library(broom.mixed)
+library(ggplot2)
+
+factbuzz_env_eggs <- factbuzz_env |>
+  filter(fact_reproduction.eggs > 0) |>
+  group_by(individual_id) |>
+  mutate(
+    avgVole = mean(vole_march),
+    vole_cen = vole_march - avgVole
+  ) |>
+  ungroup()
+
+factbuzz_both_eggs <- factbuzz_both |>
+  filter(fact_reproduction.eggs > 0) |>
+  group_by(individual_id) |>
+  mutate(
+    avgVoleAug = mean(vole_august),
+    vole_aug_cen = vole_august - avgVoleAug
+  ) |>
+  ungroup()
+
+# March vole abundance
+m8_eggs <- glmmTMB::glmmTMB(
+  fledged ~ vole_cen + avgVole + (1 | individual_id),
+  family = gaussian(link = "identity"),
+  data = factbuzz_env_eggs
+)
+summary(m8_eggs)
+
+# August vole abundance
+mAug3_eggs <- glmmTMB::glmmTMB(
+  fledged ~ vole_aug_cen + avgVoleAug + (1 | individual_id),
+  family = gaussian(link = "identity"),
+  data = factbuzz_both_eggs
+)
+summary(mAug3_eggs)
+
+#After excluding observations with zero or missing egg counts, the between-individual effects of both March and August vole abundance became significantly positive, indicating that individuals experiencing higher average vole abundance across their observed breeding years tended to have greater reproductive success.
+```
