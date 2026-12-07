@@ -31,6 +31,7 @@ factbuzz <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBk
 
 environment <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "dim_years")
 
+sex <- read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/edit?gid=0#gid=0", sheets = "dim_individuals")
 str(buzzard)
 ```
 
@@ -45,6 +46,26 @@ factbuzz <- factbuzz |>
   dplyr::filter(!is.na(fledged)) |>
   dplyr::filter(!is.na(individual_id))
 
+sex <- as.data.frame(sex)
+
+factbuzz <- factbuzz |>
+  dplyr::left_join(
+    sex |>
+      dplyr::select(
+        individual_id = dim_individuals.individual_id,
+        sex = dim_individuals.sex
+      ),
+    by = "individual_id",
+    relationship = "many-to-one"
+  ) |>
+  dplyr::filter(sex == 1)
+
+factbuzz |>
+  dplyr::summarise(
+    n_observations = dplyr::n(),
+    n_individuals = dplyr::n_distinct(individual_id),
+    n_years = dplyr::n_distinct(fact_reproduction.year)
+  )
 #Make a model
 m1 <- glmmTMB::glmmTMB(fledged ~ +(1|individual_id), data = factbuzz)
 summary(m1)
@@ -315,7 +336,7 @@ FigureCentring <- ggplot() +
 
   # Labels and theme
   labs(
-    x = "Age (years)",
+    x = "Age of mother (years)",
     y = "Average number of fledglings",
     linetype = NULL
   ) +
@@ -330,6 +351,15 @@ FigureCentring <- ggplot() +
   theme_mix
 
 print(FigureCentring)
+
+ggsave(
+  FigureCentring,
+  filename = here::here("figures", "FigureCentring.png"),
+  width = 8, height = 6, units = "in", dpi = 300
+)
+
+AIC(m2, m3, m7, mAug1)
+confint(mAug1)
 ```
 
 # Make a table

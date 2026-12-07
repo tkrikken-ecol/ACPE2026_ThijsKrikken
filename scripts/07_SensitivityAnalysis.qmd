@@ -98,6 +98,8 @@ sensitivity_results <- lapply(years, function(yr) {
   bind_rows()
 
 print(sensitivity_results)
+sensitivity_results |>
+  dplyr::filter(excluded_year == 2014)
 
 FigureSensitivity <- ggplot(
   sensitivity_results,
@@ -184,5 +186,107 @@ save(
   sensitivity_results,
   FigureSensitivity,
   file = here::here("data", "buzzard_sensitivity.RData")
+)
+```
+
+# Plotting the exclusion of 2014
+```{r}
+library(ggplot2)
+library(dplyr)
+library(broom.mixed)
+
+effects_2014 <- bind_rows(
+
+  # Full model
+  tidy(mAug3, effects = "fixed", conf.int = TRUE) |>
+    filter(term %in% c("vole_aug_cen", "avgVoleAug")) |>
+    mutate(Model = "Including 2014"),
+
+  # Model excluding 2014
+  sensitivity_results |>
+    filter(
+      excluded_year == 2014,
+      term %in% c("vole_aug_cen", "avgVoleAug")
+    ) |>
+    mutate(Model = "Excluding 2014")
+
+) |>
+  mutate(
+    Effect = case_when(
+      term == "vole_aug_cen" ~ "Within-individual",
+      term == "avgVoleAug" ~ "Between-individual"
+    ),
+    Model = factor(
+      Model,
+      levels = c("Including 2014", "Excluding 2014")
+    ),
+    Effect = factor(
+      Effect,
+      levels = c("Between-individual", "Within-individual")
+    )
+  )
+
+# Plotting
+Figure2014Comparison <- ggplot(
+  effects_2014,
+  aes(x = estimate, y = Effect, colour = Effect)
+) +
+
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    colour = "grey40"
+  ) +
+
+  geom_errorbar(
+    aes(xmin = conf.low, xmax = conf.high),
+    orientation = "y",
+    width = 0.15,
+    linewidth = 0.9
+  ) +
+
+  geom_point(size = 3.5) +
+
+  facet_wrap(
+    ~ Model,
+    scales = "fixed",
+    ncol = 1
+  ) +
+
+  scale_colour_manual(
+    values = c(
+      "Within-individual" = "dodgerblue3",
+      "Between-individual" = "dodgerblue4"
+    )
+  ) +
+
+  scale_x_continuous(
+    limits = c(-0.005, 0.015),
+    breaks = seq(-0.005, 0.015, 0.005)
+  ) +
+
+  labs(
+    x = "Estimated effect of August vole abundance",
+    y = NULL,
+    colour = NULL
+  ) +
+
+  theme_mix +
+
+  theme(
+    legend.position = "none",
+    strip.background = element_blank(),
+    strip.text = element_text(size = 12),
+    axis.text.y = element_text(size = 11)
+  )
+
+print(Figure2014Comparison)
+
+ggsave(
+  Figure2014Comparison,
+  filename = here::here("figures", "Figure2014Comparison.png"),
+  width = 6,
+  height = 5,
+  dpi = 300
 )
 ```
