@@ -456,13 +456,10 @@ dir.create(
 )
 
 save(
+  factbuzz, environment,
   m1, m2, m3, m4,
-  var_individual, var_year2, var_residual2,
-  R_buzzard, R_buzzard2, R_year2,
-  var_individual3, var_year3, var_residual3,
-  R_buzzard3, R_year3,
-  var_individual4, var_residual4,
-  R_buzzard4,
+  results_fixed, results_random,
+  FigureCentring,
   file = here::here("data", "buzzard_models.RData")
 )
 ```

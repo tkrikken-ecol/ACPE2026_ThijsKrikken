@@ -385,9 +385,19 @@ sd(vole_correlation$vole_august)
 
 # Save variables
 ```{r}
+dir.create(
+  here::here("data"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
 save(
-  mAug1, mAug2, mBoth1, mBoth2,
-  vole_correlation,
-  file = here::here("data", "buzzard_models.RData")
+  factbuzz_env, factbuzz_both,
+  m5, m6, m7, m8, m9,
+  mAug1, mAug2,
+  mBoth1, mBoth2,
+  mMarch1, mMarch2, mNull,
+  FigureVoleCentring,
+  file = here::here("data", "buzzard_environment.RData")
 )
 ```

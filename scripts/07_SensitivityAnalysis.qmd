@@ -37,6 +37,7 @@ str(buzzard)
 # Loading in previous variables
 ```{r}
 load(here::here("data", "buzzard_models.RData"))
+load(here::here("data", "buzzard_environment.RData"))
 ```
 
 
@@ -98,7 +99,7 @@ sensitivity_results <- lapply(years, function(yr) {
 
 print(sensitivity_results)
 
-ggplot(
+FigureSensitivity <- ggplot(
   sensitivity_results,
   aes(
     x = factor(excluded_year),
@@ -141,6 +142,7 @@ ggplot(
     legend.position = "bottom"
   )
 
+FigureSensitivity
 
 factbuzz_both |>
   dplyr::group_by(fact_reproduction.year) |>
@@ -167,4 +169,20 @@ factbuzz_both |>
   dplyr::arrange(n_obs)
 
 #March and august vole abundances are weakly correlated, most differences in their relationships to fledging success are likely due to outliers in 2002 and 2014. Further analysis should be done to determine whether these outliers are biologically meaningful or if they are due to data collection errors.
+```
+
+# Save the sensitivity analysis results
+```{r}
+dir.create(
+  here::here("data"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+save(
+  mAug1_sens, mAug2_sens,
+  sensitivity_results,
+  FigureSensitivity,
+  file = here::here("data", "buzzard_sensitivity.RData")
+)
 ```
