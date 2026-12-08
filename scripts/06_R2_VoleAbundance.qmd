@@ -77,9 +77,7 @@ summary(m5)
 confint(m5)
 
 #Check residuals
-plot(m5)
 hist(residuals(m5))
-
 
 #ID + year
 m6 <- glmmTMB::glmmTMB(
@@ -90,7 +88,6 @@ summary(m6)
 confint(m6)
 
 #Check residuals
-plot(m6)
 hist(residuals(m6))
 
 #Include vole abundance as a fixed effect
@@ -104,7 +101,6 @@ summary(m7)
 confint(m7)
 
 #Check residuals
-plot(m7)
 hist(residuals(m7))
 
 #Within subject centering of vole abundance
@@ -117,7 +113,6 @@ summary(m8)
 confint(m8)
 
 #Check residuals
-plot(m8)
 hist(residuals(m8))
 ```
 
@@ -321,15 +316,20 @@ factbuzz_both <- factbuzz_env |>
   ) |>
   dplyr::ungroup()
 
+#First model with August vole abundance as a fixed effect, and random effects for individual and year
 mAug1 <- glmmTMB::glmmTMB(
   fledged ~ vole_august +
     (1 | individual_id) +
     (1 | fact_reproduction.year),
   data = factbuzz_both
 )
-
 summary(mAug1)
 confint(mAug1)
+
+#Check residuals
+hist(residuals(mAug1))
+
+#Repeatability
 var_individualAug1 <- as.numeric(
   VarCorr(mAug1)$cond$individual_id[1, 1]
 )
@@ -351,16 +351,20 @@ R_yearAug1 <- var_yearAug1 / var_totalAug1
 R_buzzardAug1
 R_yearAug1
 
+#Now for the within-individual centering of the August vole abundance
 mAug3 <- glmmTMB::glmmTMB(
   fledged ~ vole_aug_cen + avgVoleAug +
     (1 | individual_id),
   family = gaussian(link = "identity"),
   data = factbuzz_both
 )
-
 summary(mAug3)
 confint(mAug3)
 
+#Check residuals
+hist(residuals(mAug3))
+
+#Repeatability
 var_individualAug3 <- as.numeric(
   VarCorr(mAug3)$cond$individual_id[1, 1]
 )
@@ -644,7 +648,7 @@ print(FigureAugustPopulation)
 
 library(patchwork)
 
-common_y <- coord_cartesian(ylim = c(0, 2.5))
+common_y <- coord_cartesian(ylim = c(0, 2.5)) #to obtain similar y-axis limits for all three plots
 
 FigurePopulationCombined <-
   (
@@ -670,7 +674,7 @@ ggsave(
 )
 ```
 
-# Another figure
+# Another figure used for presentation
 ```{r}
 library(ggplot2)
 library(dplyr)

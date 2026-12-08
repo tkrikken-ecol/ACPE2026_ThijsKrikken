@@ -72,7 +72,6 @@ summary(m1)
 confint(m1)
 
 #Check residuals
-plot(m1)
 hist(residuals(m1))
 
 #Visualize
@@ -107,7 +106,6 @@ summary(m2)
 confint(m2)
 
 #Check residuals
-plot(m2)
 hist(residuals(m2))
 
 # Extract variance components for individual id and year
@@ -138,7 +136,6 @@ summary(m3)
 confint(m3)
 
 #Check residuals
-plot(m3)
 hist(residuals(m3))
 
 #Calculate the repeatability of individual id and year with min_age as a fixed effect
@@ -194,7 +191,6 @@ summary(m4)
 confint(m4)
 
 #Check residuals
-plot(m4)
 hist(residuals(m4))
 
 # Individual variance
@@ -215,19 +211,19 @@ var_residual4
 R_buzzard4
 ```
 
-# visualising the within and between individual effect, by using the predictions of the model (m7)
+# visualising the within and between individual effect, by using the predictions of the model (m4)
 In this graph both the population effect is shown (which can be considered as the between individual effect), and also the within individual effect as a separate line.
 
 ```{r}
 library(data.table)
+library(dplyr)
 library(ggeffects)
-library(ggsci)
 library(ggplot2)
 
-# Calculate average number of fledglings per age
+# Calculate average number of fledglings per age, as raw observations obscure relation
 data_age <- factbuzz |>
-  dplyr::group_by(min_age) |>
-  dplyr::summarise(
+  group_by(min_age) |>
+  summarise(
     avg_age = mean(min_age, na.rm = TRUE),
     avg_fledged = mean(fledged, na.rm = TRUE),
     fledged_sd = sd(fledged, na.rm = TRUE),
@@ -237,110 +233,145 @@ data_age <- factbuzz |>
   )
 
 
-## Calculate the predicted values for the within
-## and between-individual effects
+#Between-individual predictions
 
 pred_between <- as.data.table(
-  ggpredict(m4, terms = "avgAge [all]",
-            condition = c(min_age_cen = 0))
+  ggpredict(
+    m4,
+    terms = "avgAge [all]",
+    condition = c(min_age_cen = 0)
+  )
 )
 
 setnames(pred_between, "x", "age_between")
 
 
+#Within-individual predictions
+
 # Reference age for the within-individual effect
-age_midrange <- mean(range(factbuzz$avgAge, na.rm = TRUE))
+age_midrange <- mean(
+  range(factbuzz$avgAge, na.rm = TRUE)
+)
+
+# Restrict predictions to biologically meaningful ages
+age_lower <- max(
+  min(factbuzz$min_age_cen, na.rm = TRUE),
+  min(factbuzz$min_age, na.rm = TRUE) - age_midrange
+)
+
+age_upper <- min(
+  max(factbuzz$min_age_cen, na.rm = TRUE),
+  max(factbuzz$min_age, na.rm = TRUE) - age_midrange
+)
 
 pred_within <- as.data.table(
-  ggpredict(m4, terms = "min_age_cen [all]",
-            condition = c(avgAge = age_midrange))
+  ggpredict(
+    m4,
+    terms = list(
+      min_age_cen = seq(
+        age_lower,
+        age_upper,
+        length.out = 200
+      )
+    ),
+    condition = c(avgAge = age_midrange)
+  )
 )
 
 setnames(pred_within, "x", "age_within")
 
-
-## Scale the within-individual effect to the absolute age axis
-
-pred_within$age_within2 <- 
+#Transform centered ages to the absolute age axis
+pred_within$age_within2 <-
   pred_within$age_within + age_midrange
 
-
-## Set line widths
-
+#Optimize graph
 linewidth_between <- 0.9
 linewidth_within <- 1.4
-
-
-## Set theme
 
 theme_mix <- theme(
   axis.line = element_line(colour = "black"),
   panel.grid.major = element_blank(),
   panel.grid.minor = element_blank(),
   panel.background = element_rect(
-    colour = "transparent", fill = NA
+    colour = "transparent",
+    fill = NA
   ),
   panel.border = element_rect(
-    fill = NA, colour = "black"
+    fill = NA,
+    colour = "black"
   ),
   axis.text = element_text(size = 13),
   axis.title = element_text(size = 14),
-  legend.position = "bottom"
+  legend.position = "bottom",
+  legend.box = "vertical",
+  legend.text = element_text(size = 11),
+  legend.title = element_text(size = 11)
 )
 
-
-## Make the plot
-
+#Figure
 FigureCentring <- ggplot() +
 
-  # Raw data: average number of fledglings per age
-  geom_point(
-    data = data_age,
-    aes(x = avg_age, y = avg_fledged),
-    alpha = 0.5,
-    colour = "dodgerblue4",
-    size = 5
-  ) +
-
-  # Prediction of between-individual effect
+  # Between-individual confidence interval
   geom_ribbon(
     data = pred_between,
-    aes(x = age_between, ymin = conf.low, ymax = conf.high),
+    aes(
+      x = age_between,
+      ymin = conf.low,
+      ymax = conf.high
+    ),
     fill = "dodgerblue4",
     alpha = 0.15
   ) +
 
-  geom_line(
-    data = pred_between,
-    aes(x = age_between, y = predicted,
-        linetype = "Between-individual effect"),
-    linewidth = linewidth_between,
-    colour = "dodgerblue4"
-  ) +
-
-  # Prediction of within-individual effect
+  # Within-individual confidence interval
   geom_ribbon(
     data = pred_within,
-    aes(x = age_within2, ymin = conf.low, ymax = conf.high),
+    aes(
+      x = age_within2,
+      ymin = conf.low,
+      ymax = conf.high
+    ),
     fill = "dodgerblue3",
     alpha = 0.15
   ) +
 
+  # Observed averages, scaled by sample size
+  geom_point(
+    data = data_age,
+    aes(
+      x = avg_age,
+      y = avg_fledged,
+      size = n_obs
+    ),
+    alpha = 0.4,
+    colour = "dodgerblue4"
+  ) +
+
+  # Between-individual effect
+  geom_line(
+    data = pred_between,
+    aes(
+      x = age_between,
+      y = predicted,
+      linetype = "Between-individual effect"
+    ),
+    linewidth = linewidth_between,
+    colour = "dodgerblue4"
+  ) +
+
+  # Within-individual effect
   geom_line(
     data = pred_within,
-    aes(x = age_within2, y = predicted,
-        linetype = "Within-individual effect"),
+    aes(
+      x = age_within2,
+      y = predicted,
+      linetype = "Within-individual effect"
+    ),
     linewidth = linewidth_within,
     colour = "dodgerblue3"
   ) +
 
-  # Labels and theme
-  labs(
-    x = "Age of mother (years)",
-    y = "Average number of fledglings",
-    linetype = NULL
-  ) +
-
+  # Line types
   scale_linetype_manual(
     values = c(
       "Between-individual effect" = "dashed",
@@ -348,20 +379,65 @@ FigureCentring <- ggplot() +
     )
   ) +
 
+  #Points that match number of observations per age
+  scale_size_area(
+    max_size = 7,
+    name = "Number of observations"
+  ) +
+
+  # Axis breaks
+  scale_x_continuous(
+    breaks = c(1, 5, 10, 15, 20)
+  ) +
+
+  scale_y_continuous(
+    breaks = seq(0, 2.5, 0.5)
+  ) +
+
+  # Axis limits
+  coord_cartesian(
+    xlim = c(0.5, 20.5),
+    ylim = c(0, 2.5),
+    expand = FALSE
+  ) +
+
+  # Axis labels
+  labs(
+    x = "Maternal age (years)",
+    y = "Average number of fledglings",
+    linetype = NULL
+  ) +
+
+  # Legend settings
+  guides(
+    linetype = guide_legend(
+      order = 1,
+      override.aes = list(
+        colour = c("dodgerblue4", "dodgerblue3")
+      )
+    ),
+    size = guide_legend(order = 2)
+  ) +
+
   theme_mix
 
 print(FigureCentring)
 
+
+#Save
 ggsave(
-  FigureCentring,
-  filename = here::here("figures", "FigureCentring.png"),
-  width = 8, height = 6, units = "in", dpi = 300
+  plot = FigureCentring,
+  filename = here::here(
+    "figures",
+    "FigureCentringOptimized.png"
+  ),
+  width = 8,
+  height = 6,
+  units = "in",
+  dpi = 300,
+  bg = "white"
 )
-
-AIC(m2, m3, m7, mAug1)
-confint(mAug1)
 ```
-
 
 # Saving variables
 ```{r}
@@ -372,9 +448,7 @@ dir.create(
 )
 
 save(
-  factbuzz, environment,
-  m1, m2, m3, m4,
-  FigureCentring,
+  list = c("factbuzz", "environment", "m1", "m2", "m3", "m4", "FigureCentring"),
   file = here::here("data", "buzzard_models.RData")
 )
 ```
