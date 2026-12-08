@@ -362,120 +362,6 @@ AIC(m2, m3, m7, mAug1)
 confint(mAug1)
 ```
 
-# Make a table
-```{r}
-#Compile all variables in a table
-library(lme4)
-#Fixed effects
-confint(m1, parm = "beta_")
-confint(m2, parm = "beta_")
-confint(m3, parm = "beta_")
-confint(m4, parm = "beta_")
-
-# Function to extract and format fixed effects
-format_effect <- function(model, term) {
-  ci <- confint(model, parm = "beta_")
-
-  if (!term %in% rownames(ci)) return("")
-
-  sprintf(
-    "%.3f (%.3f, %.3f)",
-    fixef(model)$cond[term],
-    ci[term, 1],
-    ci[term, 2]
-  )
-}
-
-# Create table
-results_fixed <- data.frame(
-  Parameter = c(
-    "Intercept",
-    "Population effect",
-    "Within subject effect",
-    "Between subject effect"
-  ),
-
-  m1 = c(
-    format_effect(m1, "(Intercept)"),
-    "", "", ""
-  ),
-
-  m2 = c(
-    format_effect(m2, "(Intercept)"),
-    "", "", ""
-  ),
-
-  m3 = c(
-    format_effect(m3, "(Intercept)"),
-    format_effect(m3, "min_age"),
-    "", ""
-  ),
-
-  m4 = c(
-    format_effect(m4, "(Intercept)"),
-    "",
-    format_effect(m4, "min_age_cen"),
-    format_effect(m4, "avgAge")
-  )
-)
-
-knitr::kable(results_fixed)
-#Random effects
-# Random-effect standard deviations and 95% CI
-CI_random_m1 <- confint(m1, parm = "theta_", method = "wald")
-CI_random_m2 <- confint(m2, parm = "theta_", method = "wald")
-CI_random_m3 <- confint(m3, parm = "theta_", method = "wald")
-CI_random_m4 <- confint(m4, parm = "theta_", method = "wald")
-
-CI_random_m1
-CI_random_m2
-CI_random_m3
-CI_random_m4
-
-results_random <- data.frame(
-  Parameter = c(
-    "Variance individual",
-    "Variance year",
-    "Variance residual",
-    "Repeatability individual",
-    "Repeatability year"
-  ),
-
-  m1 = c(
-    var_individual,
-    NA,
-    var_residual,
-    R_buzzard,
-    NA
-  ),
-
-  m2 = c(
-    var_individual2,
-    var_year2,
-    var_residual2,
-    R_buzzard2,
-    R_year2
-  ),
-
-  m3 = c(
-    var_individual3,
-    var_year3,
-    var_residual3,
-    R_buzzard3,
-    R_year3
-  ),
-
-  m4 = c(
-    var_individual4,
-    NA,
-    var_residual4,
-    R_buzzard4,
-    NA
-  )
-)
-
-knitr::kable(results_random, digits = 3)
-```
 
 # Saving variables
 ```{r}
@@ -488,7 +374,6 @@ dir.create(
 save(
   factbuzz, environment,
   m1, m2, m3, m4,
-  results_fixed, results_random,
   FigureCentring,
   file = here::here("data", "buzzard_models.RData")
 )
